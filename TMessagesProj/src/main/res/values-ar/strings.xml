@@ -1108,6 +1108,7 @@
     <string name="ViaBot">عبر</string>
     <string name="MessageNotFound">الرسالة غير موجودة</string>
     <string name="DownloadFailed">فشل التنزيل</string>
+    <string name="XoHistoryLoadFailed">فشل تحميل الرسائل. اضغط إعادة المحاولة.</string>
     <string name="SlowModeHint">الوضع البطيء نشط. يمكنك إرسال\nرسالتك التالية بعد %1$s</string>
     <string name="TapForVideo">انقر لأخذ صورة، اضغط باستمرار لتصوير مقطع مرئي</string>
     <string name="TapToViewAsList">انقر للعرض في قائمة.</string>

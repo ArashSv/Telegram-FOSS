@@ -2412,14 +2412,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             }
                                         }
                                     } else if (XoLinks.isProfileHost(host)) {
-                                    // T70: https://xorbit.ir/{username} — the Hermes
-                                    // identity link (t.me replacement). Resolved like
-                                    // any username deep link below. A trailing numeric
-                                    // segment mirrors t.me/{user}/{msg} semantics.
+                                    // T70/T87: https://xorbit.ir/{username} — the Hermes
+                                    // identity link (t.me replacement), resolved like
+                                    // any username deep link below. NOTE: the manifest
+                                    // no longer CLAIMS the domain (no autoVerify
+                                    // intent-filter, T87) — the OS never routes
+                                    // xorbit.ir here on its own; this branch only
+                                    // serves in-app/explicit navigation. A trailing
+                                    // numeric segment mirrors t.me/{user}/{msg}.
                                     // EVERYTHING else on the domain belongs to the
                                     // site (folders, pages, /tele) and goes back to
-                                    // the browser — App Links verification can route
-                                    // site URLs here, and they must not be swallowed.
+                                    // the browser.
                                     java.util.List<String> xoSegments = data.getPathSegments();
                                     if (xoSegments.size() >= 1 && XoLinks.isResolvableProfile(xoSegments.get(0))) {
                                         username = xoSegments.get(0);

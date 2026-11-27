@@ -611,6 +611,8 @@ public final class TlJsonMapper {
             // symmetric key both sides already exchanged). Own echoes render
             // from the sent-inner cache recorded at send time; peer rows open
             // with the same ECIES machinery under the XOSF1 wire family.
+            // T87: envelope captured for the poison-retention below.
+            final String xosf1Envelope = message.message;
             final String inner;
             final byte[] derivedFileKey;
             if (senderId == selfId) {
@@ -648,6 +650,14 @@ public final class TlJsonMapper {
             }
             if (e2eeInner == null) {
                 message.message = "🔒";
+                // T87: retain the envelope — the poison must stay curable
+                // (same contract as the XOSC1 branch below).
+                if (message.params == null) {
+                    message.params = new java.util.HashMap<>();
+                }
+                message.params.put("xoS1Env", xosf1Envelope);
+                message.params.put("xoS1Locked", "1");
+                org.telegram.tgnet.rest.e2ee.XoE2eeLog.event(account, "xosf1.parse.poison", senderId, "chat=" + dialogId);
             }
             // T82: plant a params marker for the predicates — the message text
             // above may have been replaced by the caption, so the envelope-text
@@ -660,6 +670,12 @@ public final class TlJsonMapper {
             // post-processing below (parseMediaMeta ss variant)
             e2eeFileKeyHolder = derivedFileKey;
         } else if (secretChat && org.telegram.tgnet.rest.e2ee.XoSecretEnvelope.isEnvelope(message.message)) {
+            // T87: capture the envelope BEFORE any mutation — if decryption
+            // fails below, the row keeps its recovery source in params
+            // (xoS1Env + the xoS1Locked marker) instead of becoming a
+            // permanently poisoned "🔒" row: storage reloads re-run
+            // healXosc1Row from the retained envelope.
+            final String xosc1Envelope = message.message;
             final String inner;
             if (senderId == selfId) {
                 inner = org.telegram.tgnet.rest.e2ee.XoSecret.getInstance(account)
@@ -685,6 +701,17 @@ public final class TlJsonMapper {
                 }
             } else {
                 message.message = "🔒";
+                // T87: retain the envelope — the poison must stay curable.
+                // The piggyback codec (TLRPC.Message.writeAttachPath, gated on
+                // xoS1Env) carries these params through every storage
+                // round-trip; the MessageObject constructor heal re-runs
+                // healXosc1Row from them on every reload.
+                if (message.params == null) {
+                    message.params = new java.util.HashMap<>();
+                }
+                message.params.put("xoS1Env", xosc1Envelope);
+                message.params.put("xoS1Locked", "1");
+                org.telegram.tgnet.rest.e2ee.XoE2eeLog.event(account, "secret.parse.poison", senderId, "chat=" + (-dialogId));
             }
         }
 
@@ -1291,6 +1318,107 @@ public final class TlJsonMapper {
             }
         }
         return messages;
+    }
+
+    /**
+     * T87 — re-opens a row that was poisoned at parse time (the XOSC1/XOSF1
+     * decrypt failed then; the envelope was retained in params as xoS1Env
+     * with the xoS1Locked marker). Storage reloads never re-run parseMessage,
+     * so without this the "🔒" text would be permanent. Stateless ECIES:
+     * the retry is deterministic and cheap; a genuinely dead identity simply
+     * keeps failing (honest 🔒) instead of corrupting anything.
+     *
+     * Mirrors parseMessage's inner-application + media post-processing for
+     * the "m" envelope shape (keys registered, media rebuilt).
+     *
+     * @return true when the row was mutated (text and, for media, keys+media)
+     */
+    public static boolean healXosc1Row(int account, TLRPC.TL_message message) {
+        try {
+            if (message == null || message.params == null
+                    || !"1".equals(message.params.get("xoS1Locked"))) {
+                return false;
+            }
+            String env = message.params.get("xoS1Env");
+            if (env == null || !org.telegram.tgnet.rest.e2ee.XoSecretEnvelope.isEnvelope(env)) {
+                return false;
+            }
+            long senderId = message.from_id instanceof TLRPC.TL_peerUser
+                    ? ((TLRPC.TL_peerUser) message.from_id).user_id : 0;
+            long chatId = message.peer_id instanceof TLRPC.TL_peerChat
+                    ? ((TLRPC.TL_peerChat) message.peer_id).chat_id : 0;
+            if (senderId == 0) {
+                return false;
+            }
+            long selfId = org.telegram.messenger.UserConfig.getInstance(account).clientUserId;
+            final String inner;
+            final byte[] openedFileKey;
+            if (senderId == selfId) {
+                inner = org.telegram.tgnet.rest.e2ee.XoSecret.getInstance(account)
+                        .getSentInnerForRender(message.id);
+                openedFileKey = null;
+            } else if (chatId > 0) {
+                // secret chats: peer_id = TL_peerChat(chat_id = backend chat id),
+                // exactly the value parseMessage passed as -dialogId
+                inner = org.telegram.tgnet.rest.e2ee.XoSecret.getInstance(account)
+                        .decryptFromPeer(chatId, senderId, env);
+                openedFileKey = null;
+            } else {
+                // XOSF1 cloud-file rows address the peer by user dialog id;
+                // the file key is ss-derived, not transported in the inner
+                org.telegram.tgnet.rest.e2ee.XoSecret.OpenedMedia opened =
+                        org.telegram.tgnet.rest.e2ee.XoSecret.getInstance(account)
+                                .decryptMediaFromPeer(message.dialog_id, senderId, env);
+                inner = opened != null ? opened.inner : null;
+                openedFileKey = opened != null ? opened.fileKey : null;
+            }
+            if (inner == null) {
+                return false;
+            }
+            org.json.JSONObject e2eeInner = new org.json.JSONObject(inner);
+            String type = e2eeInner.optString("t", "t");
+            if ("m".equals(type)) {
+                message.message = e2eeInner.isNull("cap") ? "" : e2eeInner.optString("cap", "");
+            } else {
+                message.message = e2eeInner.optString("x", "");
+            }
+            // media envelopes: register the keys + rebuild the visible media,
+            // byte-for-byte the same contract as parseMessage's post-processing
+            if ("m".equals(type) && message.media instanceof TLRPC.TL_messageMediaDocument
+                    && ((TLRPC.TL_messageMediaDocument) message.media).document instanceof TLRPC.TL_document) {
+                try {
+                    TLRPC.TL_document doc = (TLRPC.TL_document) ((TLRPC.TL_messageMediaDocument) message.media).document;
+                    org.telegram.tgnet.rest.e2ee.XoSecret.MediaMeta meta = openedFileKey != null
+                            ? org.telegram.tgnet.rest.e2ee.XoSecret.parseMediaMeta(e2eeInner, openedFileKey)
+                            : org.telegram.tgnet.rest.e2ee.XoSecret.parseMediaMeta(e2eeInner);
+                    if (meta != null) {
+                        org.telegram.tgnet.rest.e2ee.XoSecret.getInstance(account).noteMediaKeys(doc.id, meta);
+                        if (meta.thumbFileId > 0 && meta.thumbKey != null) {
+                            org.telegram.tgnet.rest.e2ee.XoSecret.MediaMeta tm =
+                                    new org.telegram.tgnet.rest.e2ee.XoSecret.MediaMeta();
+                            tm.fileKey = meta.thumbKey;
+                            tm.chunkSize = meta.chunkSize;
+                            tm.thumbEncrypted = true;
+                            tm.thumbFileId = meta.thumbFileId;
+                            org.telegram.tgnet.rest.e2ee.XoSecret.getInstance(account)
+                                    .noteMediaKeys(meta.thumbFileId, tm);
+                        }
+                        org.json.JSONObject mediaJson = new org.json.JSONObject();
+                        mediaJson.put("file_id", doc.id);
+                        mediaJson.put("thumb_file_id", meta.thumbFileId);
+                        message.media = rebuildE2eeMedia(meta, mediaJson, message.date);
+                    }
+                } catch (Exception e) {
+                    FileLog.e("TlJsonMapper: xosc1 heal media patch failed", e);
+                }
+            }
+            message.params.remove("xoS1Locked");
+            org.telegram.tgnet.rest.e2ee.XoE2eeLog.event(account, "secret.row.healed", senderId, "chat=" + chatId);
+            return true;
+        } catch (Throwable t) {
+            FileLog.e("TlJsonMapper: xosc1 heal failed", t);
+            return false;
+        }
     }
 
     /**

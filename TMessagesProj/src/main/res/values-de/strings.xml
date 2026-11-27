@@ -1108,6 +1108,7 @@
     <string name="ViaBot">via</string>
     <string name="MessageNotFound">Nachricht existiert nicht</string>
     <string name="DownloadFailed">Download fehlgeschlagen</string>
+    <string name="XoHistoryLoadFailed">Nachrichten konnten nicht geladen werden. Tippe auf Wiederholen.</string>
     <string name="SlowModeHint">Langsamer Modus aktiv.\nBitte warte %1$s.</string>
     <string name="TapForVideo">Tippen für Foto, halten für Video</string>
     <string name="TapToViewAsList">Antippen für Listenansicht</string>

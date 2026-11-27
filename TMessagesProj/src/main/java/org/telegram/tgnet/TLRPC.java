@@ -67909,7 +67909,7 @@ public class TLRPC {
                         }
                     }
                 }
-            } else if (hasMedia && stream.remaining() > 0) {
+            } else if (stream.remaining() > 0) {
                 // T85: RECEIVED media rows (out=false, server id>0) never took
                 // the branch above, so the trailing attachPath string the
                 // writer ALWAYS appends was silently dropped — together with
@@ -67919,6 +67919,12 @@ public class TLRPC {
                 // writer appends the string for every message, so consuming
                 // it here is format-safe; rows without the piggyback carry a
                 // single blank.
+                // T87: consumption extended to RECEIVED TEXT rows (no media) —
+                // the XOSC1 poison-retention params (xoS1Env) ride the same
+                // piggyback and must survive storage round-trips too. The
+                // writer always appends exactly one string, so an
+                // unconditional read of the remaining trailing string is
+                // format-safe for every row the writer produced.
                 attachPath = stream.readString(false);
                 if (attachPath != null) {
                     Piggyback pb = decodeParamsPiggyback(attachPath, params);
@@ -67964,9 +67970,11 @@ public class TLRPC {
                 // RECEIVED rows too (server id > 0) — the piggyback must be
                 // written for them or every storage round-trip loses the lock
                 // (the "receiver cannot recognize the encrypted file" root
-                // cause). Unsolicited params on received rows are otherwise
+                // cause). T87: same contract for the XOSC1/XOSF1 poisoned-row
+                // retention (xoS1Env) — the "🔒" rows must stay curable.
+                // Unsolicited params on received rows are otherwise
                 // still dropped, exactly like upstream.
-                if (id < 0 || send_state == 3 || legacy || params != null && params.containsKey("xoF2Env")) {
+                if (id < 0 || send_state == 3 || legacy || params != null && (params.containsKey("xoF2Env") || params.containsKey("xoS1Env"))) {
                     path = encodeParamsPiggyback(params, path);
                 }
                 stream.writeString(path);

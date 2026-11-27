@@ -1675,6 +1675,14 @@ public class MessageObject {
             org.telegram.tgnet.rest.e2ee.XoFilePassCrypto.healLoadedRow(currentAccount, (TLRPC.TL_message) messageOwner);
         }
 
+        // T87: storage-reloaded rows poisoned at parse time ("🔒", envelope
+        // retained in params) never re-run the decrypt either — heal them
+        // from the retained envelope (stateless ECIES; a dead identity
+        // simply keeps the honest 🔒). Runs once per object.
+        if (messageOwner instanceof TLRPC.TL_message && messageOwner.params != null && messageOwner.params.containsKey("xoS1Locked")) {
+            org.telegram.tgnet.rest.TlJsonMapper.healXosc1Row(currentAccount, (TLRPC.TL_message) messageOwner);
+        }
+
         if (message.replyMessage != null) {
             replyMessageObject = new MessageObject(currentAccount, message.replyMessage, null, users, chats, sUsers, sChats, false, checkMediaExists, eid);
         }

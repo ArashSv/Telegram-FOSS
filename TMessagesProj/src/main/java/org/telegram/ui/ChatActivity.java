@@ -748,6 +748,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private boolean hideForwardEndReached;
     private boolean loading = true;
     private boolean firstLoading = true;
+    // T87: history-fetch failure recovery state (bounded auto-retries).
+    private int historyLoadRetries;
+    private Runnable historyLoadRetryRunnable;
+    private boolean restSecretChat;
+    private boolean emptyHistoryLogged;
     private boolean chatWasReset;
     private boolean firstUnreadSent;
     private int loadsCount;
@@ -2352,6 +2357,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
 
         if (chatId != 0) {
+            // T87: remember the REST-secret nature once — the failure ladder
+            // and the field diagnostics branch on it all fragment long.
+            restSecretChat = org.telegram.tgnet.rest.e2ee.XoSecret.isSecretDialog(currentAccount, -chatId);
             // T85: a REST SECRET chat (chats.type='secret', dialog id -chatId)
             // opens as the PEER USER chat with the full Telegram secret-chat
             // chrome — lock beside the name, user profile, secret menus — and
@@ -2536,6 +2544,11 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
         getNotificationCenter().addObserver(this, NotificationCenter.premiumFloodWaitReceived);
         getNotificationCenter().addObserver(this, NotificationCenter.messagesDidLoad);
+        // T87: a failed history fetch used to be invisible — for a REST secret
+        // chat that meant an empty chat area wearing the padlock wall with no
+        // way forward. Observe the failure and answer it (bounded retries +
+        // honest bulletin) instead of leaving the silent state behind.
+        getNotificationCenter().addObserver(this, NotificationCenter.loadingMessagesFailed);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.invalidateMotionBackground);
         getNotificationCenter().addObserver(this, NotificationCenter.didUpdateConnectionState);
@@ -2837,6 +2850,50 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         }
     }
 
+    /**
+     * T87: the history fetch failed at the transport/API layer. For a REST
+     * secret chat the "empty" state is the padlock wall — a transient
+     * failure must never silently render as that wall. Auto-retry with
+     * backoff (the REST transport oscillates), then surface an honest
+     * retry bulletin. The caller keeps the failed query's skeleton state
+     * until something definitive happens (rows arrive / retries exhaust).
+     */
+    private void handleHistoryLoadFailed() {
+        if (chatMode == MODE_PINNED || chatMode == MODE_SCHEDULED) {
+            return;
+        }
+        boolean restSecret = org.telegram.tgnet.rest.e2ee.XoSecret.isSecretDialog(currentAccount, dialog_id);
+        if (restSecret) {
+            org.telegram.tgnet.rest.e2ee.XoE2eeLog.event(currentAccount, "secret.history.fail", dialog_id, "retry " + historyLoadRetries);
+        }
+        if (historyLoadRetries >= 2) {
+            firstLoading = false;
+            showProgressView(false);
+            checkDispatchHideSkeletons(true);
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip,
+                    LocaleController.getString(R.string.XoHistoryLoadFailed),
+                    LocaleController.getString(R.string.Retry),
+                    this::retryHistoryLoad
+            ).show();
+            return;
+        }
+        historyLoadRetries++;
+        AndroidUtilities.cancelRunOnUIThread(historyLoadRetryRunnable);
+        historyLoadRetryRunnable = this::retryHistoryLoad;
+        AndroidUtilities.runOnUIThread(historyLoadRetryRunnable, historyLoadRetries == 1 ? 2000 : 6000);
+    }
+
+    /** T87: re-issues the initial history load (mirrors firstLoadMessages' main branch). */
+    private void retryHistoryLoad() {
+        AndroidUtilities.cancelRunOnUIThread(historyLoadRetryRunnable);
+        historyLoadRetryRunnable = null;
+        if (parentFragment == null || chatMode == MODE_PINNED || chatMode == MODE_SCHEDULED) {
+            return;
+        }
+        firstMessagesLoaded = false;
+        firstLoadMessages();
+    }
+
     private void fillInviterId(boolean load) {
         if (currentChat == null || chatInfo == null || ChatObject.isNotInChat(currentChat) || currentChat.creator) {
             return;
@@ -2937,7 +2994,9 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
         AndroidUtilities.cancelRunOnUIThread(mediaRetryRunnable);
         mediaRetryScheduled = false;
         mediaRetryCandidates.clear();
+        AndroidUtilities.cancelRunOnUIThread(historyLoadRetryRunnable); // T87
         getNotificationCenter().removeObserver(this, NotificationCenter.messagesDidLoad);
+        getNotificationCenter().removeObserver(this, NotificationCenter.loadingMessagesFailed);
         getNotificationCenter().removeObserver(this, NotificationCenter.premiumFloodWaitReceived);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.invalidateMotionBackground);
@@ -18783,6 +18842,13 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (id == NotificationCenter.loadingMessagesFailed) {
+            int guid = (Integer) args[0];
+            if (guid == classGuid) {
+                handleHistoryLoadFailed();
+            }
+            return;
+        }
         if (id == NotificationCenter.messagesDidLoad) {
             int guid = (Integer) args[10];
             if (guid != classGuid) {
@@ -18828,6 +18894,20 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 waitingForLoad.remove(index);
             }
             ArrayList<MessageObject> messArr = (ArrayList<MessageObject>) args[2];
+            // T87: rows actually arrived — the failure-recovery ladder is done.
+            // (Reset ONLY here: a cache-only completion while the server fetch
+            // is still failing must not restart the ladder, or it loops forever.)
+            if (!messArr.isEmpty()) {
+                historyLoadRetries = 0;
+            }
+            AndroidUtilities.cancelRunOnUIThread(historyLoadRetryRunnable);
+            // T87: field diagnostics — a finished-but-empty answer for a REST
+            // secret chat is exactly the padlock-wall state the user reports;
+            // one structured event per fragment instance puts it on the server.
+            if (restSecretChat && messArr.isEmpty() && endReached[0] && !isCache && !emptyHistoryLogged) {
+                emptyHistoryLogged = true;
+                org.telegram.tgnet.rest.e2ee.XoE2eeLog.event(currentAccount, "secret.history.empty", dialog_id, "server answered empty");
+            }
             if (messages.isEmpty() && messArr.size() == 1 && MessageObject.isSystemSignUp(messArr.get(0))) {
                 forceHistoryEmpty = true;
                 endReached[0] = endReached[1] = true;
@@ -19805,7 +19885,14 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
                 updateBottomOverlay();
             }
 
-            if (newRowsCount == 0 && (mergeDialogId != 0 && loadIndex == 0 || currentEncryptedChat != null && !isRestSecretChat() && !endReached[0])) {
+            // T87: REST secret chats now hide the empty view while history is
+            // still unfinished, exactly like MTProto encrypted chats — the old
+            // isRestSecretChat() exclusion painted the padlock wall on the
+            // first 0-row cache callback and left it there when the server
+            // fetch failed (the "only a lock instead of chat content" field
+            // report). The wall now shows only when the chat genuinely ends
+            // empty; a failed fetch goes through handleHistoryLoadFailed.
+            if (newRowsCount == 0 && (mergeDialogId != 0 && loadIndex == 0 || currentEncryptedChat != null && !endReached[0])) {
                 first = true;
                 if (chatListView != null) {
                     chatListView.setEmptyView(null);
