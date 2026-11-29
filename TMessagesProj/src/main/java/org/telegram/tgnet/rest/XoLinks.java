@@ -93,6 +93,62 @@ public final class XoLinks {
         return isUsernameShape(segment) && !isReservedPath(segment);
     }
 
+    /** The two invite path shapes: /joinchat/<hash> (Telegram classic) and /+<hash> (Telegram modern). */
+    private static final String INVITE_CLASSIC = "joinchat";
+
+    /**
+     * T88 — the invite hash of an xorbit.ir invite URI (joinchat/<hash> or
+     * /+<hash>), or null. Hash charset mirrors the backend mint: base64url
+     * without padding (Telegram's t.me/+HASH shape).
+     */
+    public static String inviteHashOf(android.net.Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        try {
+            String host = uri.getHost();
+            if (host == null || !isProfileHost(host.toLowerCase())) {
+                return null;
+            }
+            String scheme = uri.getScheme();
+            if (!"https".equals(scheme) && !"http".equals(scheme)) {
+                return null;
+            }
+            List<String> segments = uri.getPathSegments();
+            if (segments.size() == 2 && INVITE_CLASSIC.equals(segments.get(0).toLowerCase())) {
+                return isInviteHash(segments.get(1)) ? segments.get(1) : null;
+            }
+            if (segments.size() == 1 && segments.get(0).startsWith("+")) {
+                String hash = segments.get(0).substring(1);
+                return isInviteHash(hash) ? hash : null;
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** The backend mint: 16 bytes of base64url = 22 chars, no '=' padding. */
+    public static boolean isInviteHash(String s) {
+        if (s == null || s.length() < 16 || s.length() > 64) {
+            return false;
+        }
+        for (int a = 0; a < s.length(); a++) {
+            char c = s.charAt(a);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** An xorbit.ir URI the app should resolve as a GROUP INVITE link. */
+    public static boolean isInviteUri(android.net.Uri uri) {
+        return inviteHashOf(uri) != null;
+    }
+
     /**
      * https://xorbit.ir/{username} or https://xorbit.ir/{username}/{messageId}
      * — the two link shapes the app opens in-app; anything else on the

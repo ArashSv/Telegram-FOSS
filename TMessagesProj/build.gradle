@@ -113,9 +113,11 @@ android {
 
     sourceSets.main.jniLibs.srcDirs = ['./jni/']
 
-    externalNativeBuild {
-        cmake {
-            path 'jni/CMakeLists.txt'
+    if (System.getenv('XO_PREBUILT_JNI') == null) {
+        externalNativeBuild {
+            cmake {
+                path 'jni/CMakeLists.txt'
+            }
         }
     }
 

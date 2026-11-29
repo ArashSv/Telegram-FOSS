@@ -2423,6 +2423,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     // EVERYTHING else on the domain belongs to the
                                     // site (folders, pages, /tele) and goes back to
                                     // the browser.
+                                    // T88: group invite links — xorbit.ir/joinchat/<hash>
+                                    // and xorbit.ir/+<hash> ride the SAME checkChatInvite
+                                    // flow as tg://join?invite (the group variable below).
+                                    String xoInviteHash = XoLinks.inviteHashOf(data);
+                                    if (xoInviteHash != null) {
+                                        group = xoInviteHash;
+                                    } else {
                                     java.util.List<String> xoSegments = data.getPathSegments();
                                     if (xoSegments.size() >= 1 && XoLinks.isResolvableProfile(xoSegments.get(0))) {
                                         username = xoSegments.get(0);
@@ -2435,6 +2442,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     } else {
                                         final Uri siteUrl = data;
                                         AndroidUtilities.runOnUIThread(() -> Browser.openUrl(LaunchActivity.this, siteUrl));
+                                    }
                                     }
                                 }
                                 break;

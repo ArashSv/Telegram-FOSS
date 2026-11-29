@@ -277,6 +277,15 @@ public final class RestDispatcher {
                 case RestRouter.ROUTE_UNBLOCK_PEER:
                     response = handleUnblockPeer(account, (TLRPC.TL_contacts_unblock) object);
                     break;
+                case RestRouter.ROUTE_EXPORT_INVITE:
+                    response = handleExportInvite(account, (TLRPC.TL_messages_exportChatInvite) object);
+                    break;
+                case RestRouter.ROUTE_CHECK_INVITE:
+                    response = handleCheckInvite(account, (TLRPC.TL_messages_checkChatInvite) object);
+                    break;
+                case RestRouter.ROUTE_IMPORT_INVITE:
+                    response = handleImportInvite(account, (TLRPC.TL_messages_importChatInvite) object);
+                    break;
                 default:
                     error = tlError(400, "XO_NOT_ROUTED");
                     break;
@@ -3398,5 +3407,93 @@ public final class RestDispatcher {
 
     private static int nowSeconds() {
         return (int) (System.currentTimeMillis() / 1000L);
+    }
+
+    // ------------------------------------------------------------------ T88: group invite links
+
+    /** TL_messages_exportChatInvite -> POST /chats/invite.php (groups only; one permanent link). */
+    private static TLObject handleExportInvite(int account, TLRPC.TL_messages_exportChatInvite req) {
+        PeerRef peer = resolvePeer(account, req.peer);
+        if (peer == null || !peer.isGroup) {
+            throw new XoApiException(400, "VALIDATION_ERROR", "invite links exist only for group chats");
+        }
+        long chatId = requireChatId(account, peer);
+        JSONObject answer = RestGateway.getInstance(account).inviteCreate(chatId);
+        JSONObject invite = answer.optJSONObject("invite");
+        if (invite == null || invite.optString("link", "").isEmpty()) {
+            throw new XoApiException(200, XoApiException.MALFORMED_RESPONSE, "invite answer lacks the link");
+        }
+        TLRPC.TL_chatInviteExported exported = new TLRPC.TL_chatInviteExported();
+        exported.flags |= 32; // permanent
+        exported.permanent = true;
+        exported.link = invite.optString("link");
+        exported.admin_id = UserConfig.getInstance(account).clientUserId;
+        exported.date = (int) (System.currentTimeMillis() / 1000);
+        return exported;
+    }
+
+    /**
+     * TL_messages_checkChatInvite -> GET /chats/invite_info.php. Member ->
+     * TL_chatInviteAlready (LaunchActivity opens the chat); non-member ->
+     * TL_chatInvite (JoinGroupAlert renders the pre-join dialog).
+     */
+    private static TLObject handleCheckInvite(int account, TLRPC.TL_messages_checkChatInvite req) {
+        if (req.hash == null || req.hash.isEmpty()) {
+            throw new XoApiException(400, "VALIDATION_ERROR", "empty invite hash");
+        }
+        JSONObject answer = RestGateway.getInstance(account).inviteInfo(req.hash);
+        JSONObject invite = answer.optJSONObject("invite");
+        if (invite == null) {
+            throw new XoApiException(200, XoApiException.MALFORMED_RESPONSE, "invite_info answer lacks the invite");
+        }
+        if (invite.optBoolean("is_member", false)) {
+            TLRPC.TL_chatInviteAlready already = new TLRPC.TL_chatInviteAlready();
+            already.chat = MessagesController.getInstance(account).getChat(invite.optLong("chat_id", 0));
+            if (already.chat == null) {
+                already.chat = new TLRPC.TL_chat();
+                already.chat.id = invite.optLong("chat_id", 0);
+                already.chat.title = invite.optString("title", "");
+                already.chat.participants_count = invite.optInt("members_count", 0);
+            }
+            already.title = already.chat.title;
+            return already;
+        }
+        TLRPC.TL_chatInvite pending = new TLRPC.TL_chatInvite();
+        pending.flags |= 8; // megagroup — REST groups render as megagroups
+        pending.megagroup = true;
+        pending.title = invite.optString("title", "");
+        pending.participants_count = invite.optInt("members_count", 0);
+        return pending;
+    }
+
+    /**
+     * TL_messages_importChatInvite -> POST /chats/join.php. Idempotent for
+     * members, 200-member cap, chat_new fan-out to the joiner (next sync
+     * tick) — identical to the add-member join contract.
+     */
+    private static TLObject handleImportInvite(int account, TLRPC.TL_messages_importChatInvite req) {
+        if (req.hash == null || req.hash.isEmpty()) {
+            throw new XoApiException(400, "VALIDATION_ERROR", "empty invite hash");
+        }
+        JSONObject answer = RestGateway.getInstance(account).inviteJoin(req.hash);
+        JSONObject chatJson = answer.optJSONObject("chat");
+        TLRPC.TL_chatInviteAlready result = new TLRPC.TL_chatInviteAlready();
+        result.chat = new TLRPC.TL_chat();
+        if (chatJson != null) {
+            try {
+                result.chat = TlJsonMapper.parseGroupChat(chatJson);
+            } catch (org.json.JSONException e) {
+                throw new XoApiException(200, XoApiException.MALFORMED_RESPONSE, "malformed join answer: " + e.getMessage());
+            }
+        }
+        if (result.chat.id == 0) {
+            result.chat.id = chatJson != null ? chatJson.optLong("id", 0) : 0;
+        }
+        if (result.chat.title == null || result.chat.title.isEmpty()) {
+            result.chat.title = chatJson != null ? chatJson.optString("title", "") : "";
+        }
+        result.chat.participants_count = chatJson != null ? chatJson.optInt("members_count", 0) : 0;
+        MessagesController.getInstance(account).putChat(result.chat, false);
+        return result;
     }
 }

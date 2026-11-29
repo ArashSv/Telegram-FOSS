@@ -152,6 +152,11 @@ public final class RestRouter {
     public static final int ROUTE_CONTACTS_DELETE = 31;   // TL_contacts_deleteContacts -> POST /contacts/delete.php
     public static final int ROUTE_EDIT_MESSAGE = 32;      // TL_messages_editMessage -> POST /messages/edit.php (text + captions)
 
+    // T88 — Telegram-compatible group invite links (backend v2.12.2)
+    public static final int ROUTE_EXPORT_INVITE = 60;   // TL_messages_exportChatInvite -> POST /chats/invite.php
+    public static final int ROUTE_CHECK_INVITE = 61;    // TL_messages_checkChatInvite -> GET /chats/invite_info.php?hash
+    public static final int ROUTE_IMPORT_INVITE = 62;   // TL_messages_importChatInvite -> POST /chats/join.php
+
     // T39 — edit pre-check + real dialog deletion (backend v2.1.0)
     public static final int ROUTE_EDIT_DATA = 33;         // TL_messages_getMessageEditData -> LOCAL stub (edit permission already gates client-side)
     public static final int ROUTE_DELETE_HISTORY = 34;    // TL_messages_deleteHistory -> POST /chats/delete-dialog.php (hidden_dialogs, for-me)
@@ -187,6 +192,9 @@ public final class RestRouter {
     private static final HashMap<Class<?>, Integer> ROUTES = new HashMap<>();
 
     static {
+        ROUTES.put(TLRPC.TL_messages_exportChatInvite.class, ROUTE_EXPORT_INVITE);
+        ROUTES.put(TLRPC.TL_messages_checkChatInvite.class, ROUTE_CHECK_INVITE);
+        ROUTES.put(TLRPC.TL_messages_importChatInvite.class, ROUTE_IMPORT_INVITE);
         ROUTES.put(TLRPC.TL_auth_sendCode.class, ROUTE_AUTH_SEND_CODE);
         ROUTES.put(TLRPC.TL_auth_signIn.class, ROUTE_AUTH_VERIFY);
         ROUTES.put(TLRPC.TL_auth_signUp.class, ROUTE_AUTH_VERIFY);

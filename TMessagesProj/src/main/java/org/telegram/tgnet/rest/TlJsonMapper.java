@@ -711,6 +711,9 @@ public final class TlJsonMapper {
                 }
                 message.params.put("xoS1Env", xosc1Envelope);
                 message.params.put("xoS1Locked", "1");
+                // T87: the T82 predicate marker plants here too (forward/edit
+                // guards keep working on poisoned secret rows, same as XOSF2)
+                message.params.put("xoEncFile", "1");
                 org.telegram.tgnet.rest.e2ee.XoE2eeLog.event(account, "secret.parse.poison", senderId, "chat=" + (-dialogId));
             }
         }

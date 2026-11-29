@@ -555,7 +555,9 @@ public class Browser {
             // T70: xorbit.ir is OUR identity domain — profile links open
             // in-app exactly like t.me did; every other path (folders, pages,
             // /tele) is site content for the browser.
-            return XoLinks.isProfileUri(uri);
+            // T88: group invite links (joinchat/<hash>, /+<hash>) are
+            // internal too — in-app taps open the Telegram join flow.
+            return XoLinks.isProfileUri(uri) || XoLinks.isInviteUri(uri);
         } else if ("telegram.org".equals(host) && uri != null && uri.getPath() != null && uri.getPath().startsWith("/blog/")) {
             return true;
         } else if (all) {

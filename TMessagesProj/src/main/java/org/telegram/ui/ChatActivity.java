@@ -2887,7 +2887,7 @@ public class ChatActivity extends BaseFragment implements NotificationCenter.Not
     private void retryHistoryLoad() {
         AndroidUtilities.cancelRunOnUIThread(historyLoadRetryRunnable);
         historyLoadRetryRunnable = null;
-        if (parentFragment == null || chatMode == MODE_PINNED || chatMode == MODE_SCHEDULED) {
+        if (getParentActivity() == null || chatMode == MODE_PINNED || chatMode == MODE_SCHEDULED) {
             return;
         }
         firstMessagesLoaded = false;

@@ -196,11 +196,13 @@ android {
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 
-        externalNativeBuild {
-            cmake {
-                // T65: AGP 8 enforces a minimum CMake of 3.22.1.
-                version '3.22.1'
-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-16' // T53: -j=16 rejected by AGP 7.4 cmake configure; AGP manages build parallelism
+        if (System.getenv('XO_PREBUILT_JNI') == null) {
+            externalNativeBuild {
+                cmake {
+                    // T65: AGP 8 enforces a minimum CMake of 3.22.1.
+                    version '3.22.1'
+                    arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-16' // T53: -j=16 rejected by AGP 7.4 cmake configure; AGP manages build parallelism
+                }
             }
         }
     }

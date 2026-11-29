@@ -12,6 +12,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.HashMap;
 
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -54,12 +55,23 @@ public class XoT87RegressionTest {
         }
         if (needsFilesDir) {
             File tmp = Files.createTempDirectory("xot87").toFile();
+            // T88: capture the base and delegate getSharedPreferences EXPLICITLY
+            // — on the JVM stub jar ContextWrapper does NOT delegate (methods
+            // return defaults), so a bare wrapper swallowed the XoTestEnv fake
+            // and RestFileBridge's static metaPrefs initialized to null (NPE
+            // in later test classes touching noteFileMeta).
+            final android.content.Context prior =
+                    org.telegram.messenger.ApplicationLoader.applicationContext;
             org.telegram.messenger.ApplicationLoader.applicationContext =
-                    new android.content.ContextWrapper(
-                            org.telegram.messenger.ApplicationLoader.applicationContext) {
+                    new android.content.ContextWrapper(prior) {
                         @Override
                         public File getFilesDir() {
                             return tmp;
+                        }
+
+                        @Override
+                        public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+                            return prior.getSharedPreferences(name, mode);
                         }
                     };
         }
@@ -77,6 +89,9 @@ public class XoT87RegressionTest {
         chat.put("peer", peer);
         arr.put(chat);
         RestChatIndex.getInstance(0).scanChats(arr);
+        // the own-row heal path compares from_id against the env's self id;
+        // UserConfig defaults to 0 which trips healXosc1Row's senderId==0 gate
+        org.telegram.messenger.UserConfig.getInstance(0).clientUserId = SELF_ID;
     }
 
     /** A well-shaped XOSC1 envelope the test env can never open (no identity). */
@@ -133,13 +148,20 @@ public class XoT87RegressionTest {
     // ------------------------------------------------- 2. the retained envelope heals
 
     @Test
-    public void heal_fromRetainedEnvelope_restoresTextAndClearsMarker() {
+    public void heal_fromRetainedEnvelope_restoresTextAndClearsMarker() throws Exception {
         TLRPC.TL_message m = new TLRPC.TL_message();
-        m.id = 9003L;
+        m.id = 9003;
         m.message = "🔒";
         m.params = new HashMap<>();
         m.params.put("xoS1Env", undecryptableEnvelope());
         m.params.put("xoS1Locked", "1");
+        // production rows always carry from_id/peer_id (parseMessage plants
+        // them); healXosc1Row reads them to route own-row vs peer-row decrypt
+        m.from_id = new TLRPC.TL_peerUser();
+        ((TLRPC.TL_peerUser) m.from_id).user_id =
+                org.telegram.messenger.UserConfig.getInstance(0).clientUserId; // own row
+        m.peer_id = new TLRPC.TL_peerChat();
+        ((TLRPC.TL_peerChat) m.peer_id).chat_id = CHAT_ID;
         // own row: the heal renders from the sent-inner cache (no ECIES needed)
         XoSecret.getInstance(0).noteSentInner(9003L,
                 new JSONObject().put("t", "t").put("x", "بازیابی شد").toString());
@@ -155,15 +177,20 @@ public class XoT87RegressionTest {
     @Test
     public void heal_mediaEnvelope_registersKeysAndRebuildsMedia() throws Exception {
         TLRPC.TL_message m = new TLRPC.TL_message();
-        m.id = 9004L;
+        m.id = 9004;
         m.date = 1795000000;
         m.message = "🔒";
         m.params = new HashMap<>();
         m.params.put("xoS1Env", undecryptableEnvelope());
         m.params.put("xoS1Locked", "1");
+        m.from_id = new TLRPC.TL_peerUser();
+        ((TLRPC.TL_peerUser) m.from_id).user_id =
+                org.telegram.messenger.UserConfig.getInstance(0).clientUserId; // own row
+        m.peer_id = new TLRPC.TL_peerChat();
+        ((TLRPC.TL_peerChat) m.peer_id).chat_id = CHAT_ID;
         m.media = new TLRPC.TL_messageMediaDocument();
         TLRPC.TL_document doc = new TLRPC.TL_document();
-        doc.id = 444L;
+        doc.id = 444;
         doc.mime_type = "application/octet-stream";
         doc.size = 4096 + 16;
         ((TLRPC.TL_messageMediaDocument) m.media).document = doc;
@@ -197,12 +224,12 @@ public class XoT87RegressionTest {
     public void heal_gates_noMarker_garbageEnvelope_undecryptablePeer() {
         // no params at all — a plain reloaded row
         TLRPC.TL_message plain = new TLRPC.TL_message();
-        plain.id = 9005L;
+        plain.id = 9005;
         assertFalse(TlJsonMapper.healXosc1Row(0, plain));
 
         // marker without a usable envelope
         TLRPC.TL_message garbage = new TLRPC.TL_message();
-        garbage.id = 9006L;
+        garbage.id = 9006;
         garbage.message = "🔒";
         garbage.params = new HashMap<>();
         garbage.params.put("xoS1Env", "not-an-envelope");
@@ -213,7 +240,7 @@ public class XoT87RegressionTest {
         // peer row with an envelope-shaped string the store can never open
         // (no identity registered in the test env): honest 🔒 stays
         TLRPC.TL_message peerRow = new TLRPC.TL_message();
-        peerRow.id = 9007L;
+        peerRow.id = 9007;
         peerRow.message = "🔒";
         peerRow.params = new HashMap<>();
         peerRow.params.put("xoS1Env", undecryptableEnvelope());
@@ -241,7 +268,9 @@ public class XoT87RegressionTest {
                 encoded.startsWith("||"));
 
         TLRPC.Message.Piggyback pb = TLRPC.Message.decodeParamsPiggyback(encoded, null);
-        assertEquals(" ", pb.attachPath);
+        // the T85b trim contract (CI run 175): the trailing path normalizes
+        // to "" — an untrimmed blank would read as a real attach path
+        assertEquals("", pb.attachPath);
         assertEquals(undecryptableEnvelope(), pb.params.get("xoS1Env"));
         assertEquals("1", pb.params.get("xoS1Locked"));
         assertEquals("1", pb.params.get("xoEncFile"));
@@ -251,8 +280,11 @@ public class XoT87RegressionTest {
     public void piggyback_blankString_stillPassesThroughAfterT87() {
         // every row (media or text) carries one trailing string; a blank
         // decodes harmlessly — the unconditional read stays format-safe
+        // blank decodes harmlessly (no crash, no garbage params); the path
+        // normalizes to "" per the T85b trim contract — TextUtils.isEmpty
+        // is false for " ", so an untrimmed blank would read as a REAL path
         TLRPC.Message.Piggyback pb = TLRPC.Message.decodeParamsPiggyback(" ", null);
-        assertEquals(" ", pb.attachPath);
+        assertEquals("", pb.attachPath);
         assertTrue(pb.params == null || pb.params.isEmpty());
     }
 }

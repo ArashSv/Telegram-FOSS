@@ -271,6 +271,25 @@ public final class RestGateway {
         return authenticatedRequest("POST", "chats/set-mode.php", body);
     }
 
+    // ------------------------------------------------------------------ T88: group invite links
+
+    /** POST /chats/invite.php {chat_id} — find-or-create the group's ONE permanent invite link. */
+    public JSONObject inviteCreate(long chatId) {
+        JSONObject body = putNumber(new JSONObject(), "chat_id", chatId);
+        return authenticatedRequest("POST", "chats/invite.php", body);
+    }
+
+    /** GET /chats/invite_info.php?hash= — the pre-join dialog contract. */
+    public JSONObject inviteInfo(String hash) {
+        return authenticatedRequest("GET", "chats/invite_info.php?hash=" + hash, null);
+    }
+
+    /** POST /chats/join.php {hash} — join a group by its invite hash. */
+    public JSONObject inviteJoin(String hash) {
+        JSONObject body = put(new JSONObject(), "hash", hash);
+        return authenticatedRequest("POST", "chats/join.php", body);
+    }
+
     // ------------------------------------------------------------------ T71: E2EE key transport
 
     /**
